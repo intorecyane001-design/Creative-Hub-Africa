@@ -1,0 +1,208 @@
+// CreativeHub Africa — Phase 1 (Marketplace Core)
+// ================================================
+// Database: SQLite for local development. Switch to PostgreSQL in production:
+//   1. Change `provider` below to "postgresql"
+//   2. Point DATABASE_URL at a Postgres connection string in .env
+//   3. Run `npx prisma migrate dev`
+// NOTE: role/status/category are String fields (not native enums) so this
+// schema works unchanged on both SQLite and PostgreSQL. Validate allowed
+// values in the application layer.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// users — platform accounts. role: "admin" | "seller" | "buyer"
+// ---------------------------------------------------------------------------
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("buyer") // "admin" | "seller" | "buyer"
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  seller      Seller?
+  buyerOrders Order[]    @relation("BuyerOrders")
+  reviews     Review[]
+  withdrawals Withdrawal[]
+  workspaces  Workspace[]
+
+  @@index([role])
+  @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// sellers — seller profile per user. status: "pending" | "approved" | "rejected"
+// commission_rate = platform % applied to this seller's sales (default 20)
+// balance = seller earnings (net of commission) waiting to be withdrawn
+// ---------------------------------------------------------------------------
+model Seller {
+  id             Int      @id @default(autoincrement())
+  userId         Int      @unique @map("user_id")
+  businessName   String   @map("business_name")
+  bio            String   @default("")
+  status         String   @default("pending") // "pending" | "approved" | "rejected"
+  commissionRate Decimal  @default(20) @map("commission_rate")
+  balance        Decimal  @default(0)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id])
+  products Product[]
+
+  @@index([status])
+  @@map("sellers")
+}
+
+// ---------------------------------------------------------------------------
+// products — marketplace listings. category: "website" | "template" | "course"
+// status: "draft" | "published" | "archived"
+// ---------------------------------------------------------------------------
+model Product {
+  id          Int      @id @default(autoincrement())
+  sellerId    Int      @map("seller_id")
+  title       String
+  description String   @default("")
+  category    String   @default("website") // "website" | "template" | "course"
+  price       Decimal
+  previewUrl  String?  @map("preview_url")
+  fileUrl     String?  @map("file_url")
+  status      String   @default("draft") // "draft" | "published" | "archived"
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  seller  Seller   @relation(fields: [sellerId], references: [id])
+  orders  Order[]
+  reviews Review[]
+  course  Course?
+
+  @@index([category])
+  @@index([status])
+  @@map("products")
+}
+
+// ---------------------------------------------------------------------------
+// orders — purchases. status: "pending" | "completed" | "failed" | "refunded"
+// amount = full price paid; platform_fee = commission for the platform;
+// seller_earnings = remainder credited to the seller's balance.
+// flutterwave_ref is unique per order (the tx_ref sent to Flutterwave).
+// ---------------------------------------------------------------------------
+model Order {
+  id             Int      @id @default(autoincrement())
+  buyerId        Int      @map("buyer_id")
+  productId      Int      @map("product_id")
+  amount         Decimal
+  platformFee    Decimal  @default(0) @map("platform_fee")
+  sellerEarnings Decimal  @default(0) @map("seller_earnings")
+  status         String   @default("pending") // "pending" | "completed" | "refunded"
+  flutterwaveRef String?  @unique @map("flutterwave_ref")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  buyer   User    @relation("BuyerOrders", fields: [buyerId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([buyerId])
+  @@index([productId])
+  @@index([status])
+  @@map("orders")
+}
+
+// ---------------------------------------------------------------------------
+// reviews — buyer ratings on products. rating: 1-5. One review per buyer/product.
+// ---------------------------------------------------------------------------
+model Review {
+  id        Int      @id @default(autoincrement())
+  buyerId   Int      @map("buyer_id")
+  productId Int      @map("product_id")
+  rating    Int
+  comment   String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  buyer   User    @relation(fields: [buyerId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([buyerId, productId])
+  @@map("reviews")
+}
+
+// ---------------------------------------------------------------------------
+// withdrawals — payout requests (seller earnings / platform commission).
+// status: "pending" | "processed" | "rejected"
+// ---------------------------------------------------------------------------
+model Withdrawal {
+  id            Int      @id @default(autoincrement())
+  userId        Int      @map("user_id")
+  amount        Decimal
+  status        String   @default("pending") // "pending" | "processed"
+  flutterwaveRef String?  @map("flutterwave_ref")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("withdrawals")
+}
+
+// ---------------------------------------------------------------------------
+// courses — course-specific data linked 1:1 to a product of category "course".
+// ---------------------------------------------------------------------------
+model Course {
+  id           Int      @id @default(autoincrement())
+  productId    Int      @unique @map("product_id")
+  totalLessons Int      @default(0) @map("total_lessons")
+  description  String   @default("")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id])
+  lessons Lesson[]
+
+  @@map("courses")
+}
+
+// ---------------------------------------------------------------------------
+// lessons — individual course lessons, ordered by lesson_order.
+// ---------------------------------------------------------------------------
+model Lesson {
+  id              Int      @id @default(autoincrement())
+  courseId        Int      @map("course_id")
+  title           String
+  videoUrl        String?  @map("video_url")
+  durationSeconds Int      @default(0) @map("duration_seconds")
+  lessonOrder     Int      @default(1) @map("lesson_order")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@index([courseId])
+  @@map("lessons")
+}
+
+// ---------------------------------------------------------------------------
+// workspaces — creative workspaces (Phase 2). type:
+// "designer" | "demo" | "arduino" | "architecture". data holds workspace JSON.
+// ---------------------------------------------------------------------------
+model Workspace {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @map("user_id")
+  type        String // "designer" | "demo" | "arduino" | "architecture"
+  projectName String   @map("project_name")
+  data        Json
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("workspaces")
+}
