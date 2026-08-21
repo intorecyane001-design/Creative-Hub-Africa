@@ -9,12 +9,12 @@ Built from the owner's project plan (`/home/team/shared/project.pdf`,
 Sections 6 and 11): **Node.js + Express**, **Prisma ORM**, **JWT**,
 **bcrypt**, SQLite for local dev (PostgreSQL in production).
 
-> **Status:** Milestone 4 delivered — seller dashboard + admin panel (frontend
-> and supporting admin/seller endpoints) are live and browser-verified. Buyer
-> frontend (Milestone 3) is done. Still to come in later milestones: Multer
-> uploads, the Flutterwave payment flow (orders are created with a
-> `FLW-PENDING-*` placeholder ref and the seller balance is credited when an
-> order is completed).
+> **Status:** Milestone 6 (deploy) — the Phase 1 MVP is built, verified
+> end-to-end in the browser, and **deployed live** (see "Deployment" below).
+> Backend scaffold + auth (M2 marketplace APIs), buyer frontend (M3), seller
+> dashboard + admin panel (M4), and the Flutterwave payment flow (M5, verified
+> key-less) are all done and running. Still pending: Multer uploads, real
+> Flutterwave test keys (owner action), and the PostgreSQL switch for prod.
 
 ---
 
@@ -336,3 +336,69 @@ exact seller balance credit, course access, webhook + verify logic).
    webhook deliveries are ignored.
 5. Key-less regression: run `node scripts/verify-m5.js` — all checks pass
    without keys.
+
+---
+
+## Deployment — live site (Milestone 6)
+
+The Phase 1 MVP is deployed to a public preview URL.
+
+- **Live URL:** `https://52a2ddf6d5dd952f2a77a08279711274.ctonew.app`
+- **Branch:** `phase1-mvp` (Pull Request opened against `main`)
+
+### Architecture (one public port: 3000)
+
+Only port **3000** is exposed publicly; the backend is private on the loopback.
+
+- **Port 3000** runs `serve.ts` from `/home/team/shared/site` (a Bun server).
+  It serves the buyer client's production build (`client/dist`) as static
+  files with an SPA fallback to `index.html`, and reverse-proxies every
+  `/api/*` request **unchanged** (method, headers, body) to the Express
+  backend.
+- **Port 4000** runs the Express API (`node src/server.js`), which owns the
+  SQLite database (`prisma/dev.db`) and is not publicly reachable.
+- The client production build is compiled with `VITE_API_URL=/api`
+  (same-origin), so the browser talks to the single public origin and the
+  `/api` proxy forwards to the backend.
+
+### How to redeploy
+
+1. Rebuild the client with the same-origin API base:
+   ```bash
+   cd /home/team/shared/creativehub-africa/client
+   VITE_API_URL=/api npm run build
+   ```
+2. From the site directory, republish (rebuilds/restarts the `:3000` server
+   and frees the port across users):
+   ```bash
+   cd /home/team/shared/site
+   bun run publish
+   ```
+3. Keep the backend running on `:4000`. If the machine restarted, restore the
+   dependency mounts and reinstall first (see "Environment notes" above):
+   ```bash
+   cd /home/team/shared/creativehub-africa
+   sudo bash scripts/mount-node-modules.sh
+   npm ci --cache /tmp/npm-cache --no-audit --no-fund
+   npx prisma generate
+   setsid nohup node src/server.js > /tmp/creativehub-api.log 2>&1 &
+   ```
+
+### Verifying
+
+`GET http://localhost:4000/api/health` and
+`GET http://localhost:3000/api/health` should both return
+`{"status":"ok",...}` (HTTP 200). The home page's product grid is populated
+through the `/api` proxy, proving the full path works.
+
+### Environment variables
+
+Backend `.env` (see `.env.example`): `PORT=4000`, `DATABASE_URL`,
+`JWT_SECRET`, `JWT_EXPIRES_IN`, `DEFAULT_COMMISSION_RATE`, plus the
+Flutterwave vars `FLW_PUBLIC_KEY`, `FLW_SECRET_KEY`, `FLW_WEBHOOK_SECRET`.
+Client `client/.env`: `VITE_API_URL`, `VITE_FLW_PUBLIC_KEY`.
+
+**Flutterwave keys are still pending** — real payment is not live. Until the
+owner registers a Flutterwave business account and provides test keys, the
+checkout page shows an honest "payments are being set up" message instead of a
+broken payment modal (see the Milestone 5 section above).

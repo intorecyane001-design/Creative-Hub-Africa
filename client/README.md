@@ -76,3 +76,17 @@ sudo bash ../scripts/mount-node-modules.sh
 ```
 
 Never run a plain `npm install` on `/home` without `--cache /tmp/npm-cache`.
+
+### Deploying to the live site (same-origin API)
+
+The live site (port 3000) serves this client's production build and
+reverse-proxies `/api/*` to the backend, so the deployed build must use a
+same-origin API base — NOT `http://localhost:4000`:
+
+```bash
+VITE_API_URL=/api npm run build
+```
+
+The build is served by `/home/team/shared/site/serve.ts`; republish with
+`cd /home/team/shared/site && bun run publish`. The Flutterwave modal stays
+disabled (VITE_FLW_PUBLIC_KEY empty) until the owner supplies test keys.
